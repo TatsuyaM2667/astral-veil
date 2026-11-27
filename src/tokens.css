@@ -1,0 +1,37 @@
+:root {
+  --color-ink: #06111e;
+  --color-deep: #0a1730;
+  --color-mist: #162b4a;
+  --color-moon: #dcecff;
+  --color-cyan: #7ce7ff;
+  --color-aqua: #39c8d8;
+  --color-gold: #ffd58a;
+  --color-amber: #ff9f5a;
+  --color-rose: #ff6f91;
+  --color-violet: #a98cff;
+  --color-leaf: #4d8660;
+  --color-stone: #66717d;
+  --color-health: #ff7f9b;
+  --color-stamina: #8fe6b4;
+
+  --font-sans: "Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", system-ui, -apple-system, sans-serif;
+  --font-display: "Helvetica Neue", "Arial Narrow", "Noto Sans JP", sans-serif;
+  --font-mono: "SFMono-Regular", Menlo, Consolas, monospace;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 24px;
+
+  --duration-fast: 180ms;
+  --duration-mid: 420ms;
+  --duration-slow: 900ms;
+}
