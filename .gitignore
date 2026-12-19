@@ -13,3 +13,4 @@ public/models/characters/*
 public/models/enemies/
 public/portraits/*
 !public/portraits/hizuki.png
+src-tauri/target-glibc/
