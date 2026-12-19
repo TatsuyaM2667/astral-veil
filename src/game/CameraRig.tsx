@@ -15,6 +15,7 @@ export function CameraRig() {
   const lastFx = useRef(0)
   const desired = useRef(new THREE.Vector3())
   const look = useRef(new THREE.Vector3())
+  const shoulder = useRef(0)
 
   useEffect(() => {
     const unsubscribe = useGameStore.subscribe((state) => {
@@ -49,7 +50,8 @@ export function CameraRig() {
         pitch.current = THREE.MathUtils.lerp(pitch.current, 0.18, 1 - Math.exp(-dt * 3))
       } else {
         yaw.current += mouse.dx * 0.0027
-        pitch.current = THREE.MathUtils.clamp(pitch.current - mouse.dy * 0.0022, -0.12, 0.72)
+        // Flight lets the camera drop below the player so the reticle can aim up at airborne targets.
+        pitch.current = THREE.MathUtils.clamp(pitch.current - mouse.dy * 0.0022, runtime.playerFlying ? -0.95 : -0.12, runtime.playerFlying ? 0.95 : 0.72)
       }
     } else {
       input.consumeMouse()
@@ -66,12 +68,18 @@ export function CameraRig() {
       runtime.playerPos.y + height,
       runtime.playerPos.z - Math.cos(yaw.current) * horizontal,
     )
+    // Over-the-shoulder offset in flight keeps the player off the centre reticle.
+    shoulder.current = THREE.MathUtils.damp(shoulder.current, runtime.playerFlying ? 1.25 : 0, 4, dt)
+    const sideX = -Math.cos(yaw.current) * shoulder.current
+    const sideZ = Math.sin(yaw.current) * shoulder.current
+    desired.current.x += sideX
+    desired.current.z += sideZ
     desired.current.y = Math.max(desired.current.y, terrainHeight(desired.current.x, desired.current.z) + 1.7)
 
     const smoothing = 1 - Math.exp(-dt * 7.5)
     camera.position.lerp(desired.current, smoothing)
 
-    look.current.set(runtime.playerPos.x, runtime.playerPos.y + 1.35, runtime.playerPos.z)
+    look.current.set(runtime.playerPos.x + sideX, runtime.playerPos.y + 1.35, runtime.playerPos.z + sideZ)
     const lockedPosition = runtime.lockedEnemyId ? runtime.enemyPositions.get(runtime.lockedEnemyId) : undefined
     if (lockedPosition) {
       look.current.lerp(new THREE.Vector3(lockedPosition.x, lockedPosition.y + 1.1, lockedPosition.z), 0.58)

@@ -7,7 +7,15 @@
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -b && vite build",
     "typecheck": "tsc --noEmit",
-    "preview": "vite preview --host 0.0.0.0"
+    "preview": "vite preview --host 0.0.0.0",
+    "pages:dev": "node ./node_modules/wrangler/bin/wrangler.js pages dev dist",
+    "deploy:pages": "node ./node_modules/wrangler/bin/wrangler.js pages deploy dist --project-name astral-veil",
+    "tauri": "tauri",
+    "desktop": "tauri dev",
+    "desktop:build": "tauri build",
+    "assets": "blender -b --factory-startup --python-exit-code 1 -P tools/blender/build_assets.py -- public/models",
+    "wasm": "zig build-exe wasm/terrain.zig -target wasm32-freestanding -fno-entry -rdynamic -O ReleaseFast -fstrip -femit-bin=public/terrain.wasm",
+    "test:wasm": "zig test wasm/terrain.zig -O ReleaseFast"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",
@@ -23,12 +31,14 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^6.3.0",
     "typescript": "^5.9.3",
-    "vite": "^8.4.0"
+    "vite": "^8.4.0",
+    "wrangler": "^4.176.0"
   },
   "overrides": {
     "@dimforge/rapier3d-compat": "0.20.0"

@@ -4,3 +4,12 @@ dist/
 .DS_Store
 *.log
 tsconfig.tsbuildinfo
+src-tauri/target/
+src-tauri/gen/
+
+# Third-party character/enemy models and portraits: copyrighted, kept local only (do not redistribute).
+public/models/characters/*
+!public/models/characters/hizuki.glb
+public/models/enemies/
+public/portraits/*
+!public/portraits/hizuki.png

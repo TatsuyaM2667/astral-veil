@@ -89,16 +89,15 @@
 4. **M4**: シナリオ、ボイス／BGM、UI刷新、ローカライズ、アクセシビリティ。
 5. **M5**: WebGPU/TSL、GPUパーティクル、高斯スプラット、モバイル最適化。
 
-## 技術アーキテクチャ（M1）
+## 技術アーキテクチャ（M2: オープンワールド化）
 
 ```
-React 19 + TypeScript + Vite
- ├─ @react-three/fiber / drei / postprocessing  : 描画・カメラ・演出
- ├─ @dimforge/rapier3d-compat (WASM)            : 物理・当たり判定
- ├─ gsap                                        : カメラ/UIのタイムライン
- ├─ lenis                                       : 慣性スクロール（タイトル/メニュー）
- └─ Cloudflare Pages (静的ビルド)               : 配信
+Zig 0.17 → wasm32 (wasm/terrain.zig, 5.5KB)   : 2km島の生成＋26万滴の水滴浸食を起動時に約1秒で実行（npm run wasm / test:wasm）
+Blender 5.3 headless (tools/blender/*.py)     : ヒーロー（17ボーン・9クリップ）、木/岩/遺跡/結晶/敵を GLB で生成（npm run assets）
+React 19 + three.js (WebGL2) + R3F            : LOD付きチャンク地形、GPU草（最大36万本）、大気の空と昼夜、浅瀬の泡の水、トゥーン＋アウトライン
+Rapier (Wasm)                                 : 高さマップ heightfield ＋ 木/遺跡の静的コライダー
+Tauri v2 (src-tauri/)                         : デスクトップ版（npm run desktop / desktop:build）
 ```
 
-将来の検討対象: Three.js WebGPURenderer + TSL, Babylon.js, PlayCanvas, OGL/regl,
-Theatre.js, Motion, cannon-es, Spline, Rive, Lottie, PixiJS, p5.js, Gaussian splatting。
+- 解像度スケール 50〜200%（4Kパネルで200% = 8K相当の内部解像度）。負荷が上がると PerformanceMonitor が自動で下げる。
+- 画質プリセット：低／中／高／最高（影の解像度・草の本数・描画距離）。

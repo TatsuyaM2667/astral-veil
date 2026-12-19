@@ -1,146 +1,221 @@
-import * as THREE from 'three'
-import { fbm, mulberry32, smoothstep } from './noise'
+import * as THREE from "three";
+import { mulberry32, smoothstep } from "./noise";
 
-export const WORLD_SIZE = 170
-export const HALF_WORLD = WORLD_SIZE / 2
-export const WATER_LEVEL = -1.35
+// World: a 2 km island generated at startup by the Zig/Wasm kernel (wasm/terrain.zig).
+export const WORLD_SIZE = 2048;
+export const HALF_WORLD = WORLD_SIZE / 2;
+export const WATER_LEVEL = 0;
+export const SEED = 20261207;
+
+let N = 1024;
+let CELL = WORLD_SIZE / N;
+let heights = new Float32Array(0);
+let flows = new Float32Array(0);
+export let heightTexture: THREE.DataTexture;
+
+export async function initTerrain(onProgress?: (label: string) => void) {
+  onProgress?.("地形カーネルを読み込み中 (Zig → Wasm)");
+  const bytes = await fetch(`${import.meta.env.BASE_URL}terrain.wasm`).then(
+    (r) => {
+      if (!r.ok) throw new Error(`terrain.wasm: HTTP ${r.status}`);
+      return r.arrayBuffer();
+    },
+  );
+  const { instance } = await WebAssembly.instantiate(bytes);
+  const e = instance.exports as {
+    memory: WebAssembly.Memory;
+    size: () => number;
+    heightPtr: () => number;
+    flowPtr: () => number;
+    generate: (seed: number, droplets: number) => void;
+  };
+  onProgress?.("水滴浸食シミュレーション中");
+  await new Promise((r) => setTimeout(r, 30)); // let the loading label paint
+  e.generate(SEED, 260_000);
+  N = e.size();
+  CELL = WORLD_SIZE / N;
+  heights = new Float32Array(e.memory.buffer, e.heightPtr(), N * N).slice();
+  flows = new Float32Array(e.memory.buffer, e.flowPtr(), N * N).slice();
+  heightTexture = new THREE.DataTexture(
+    heights,
+    N,
+    N,
+    THREE.RedFormat,
+    THREE.FloatType,
+  );
+  heightTexture.needsUpdate = true;
+  onProgress?.("植生と遺跡を配置中");
+  buildScatter();
+}
+
+export function heightGrid() {
+  return { N, CELL, heights, flows };
+}
+
+const toGrid = (w: number) => (w + HALF_WORLD) / CELL - 0.5;
 
 export function terrainHeight(x: number, z: number) {
-  const radius = Math.hypot(x, z)
-  const flatten = smoothstep(5, 24, radius)
-  const base = (fbm(x * 0.021, z * 0.021, 5) * 7.4 - 3.1) * flatten
-  const detail = fbm(x * 0.085 + 19, z * 0.085 - 7, 3) * 1.35
-  const rim = smoothstep(36, HALF_WORLD, radius) * 13.5
-  const ridge = Math.pow(Math.abs(fbm(x * 0.013 - 11, z * 0.013 + 6, 3) * 2 - 1), 1.7) * 7.5 * flatten
-  const basin = Math.exp(-((x + 3) ** 2 + (z - 4) ** 2) / 620) * 2.4
-  return base + detail + rim + ridge - basin - 0.6
+  const gx = Math.min(N - 1.001, Math.max(0, toGrid(x)));
+  const gz = Math.min(N - 1.001, Math.max(0, toGrid(z)));
+  const ix = Math.floor(gx);
+  const iz = Math.floor(gz);
+  const u = gx - ix;
+  const v = gz - iz;
+  const i = iz * N + ix;
+  return (
+    heights[i] * (1 - u) * (1 - v) +
+    heights[i + 1] * u * (1 - v) +
+    heights[i + N] * (1 - u) * v +
+    heights[i + N + 1] * u * v
+  );
 }
 
-export function createTerrainGeometry() {
-  const geometry = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, 150, 150)
-  geometry.rotateX(-Math.PI / 2)
-  const positions = geometry.attributes.position as THREE.BufferAttribute
-  const colors = new Float32Array(positions.count * 3)
-  const shallow = new THREE.Color('#294f52')
-  const moss = new THREE.Color('#2f6b58')
-  const grass = new THREE.Color('#4d8660')
-  const stone = new THREE.Color('#66717d')
-  const high = new THREE.Color('#b9c8d4')
-  const color = new THREE.Color()
+export function terrainFlow(x: number, z: number) {
+  const ix = Math.min(N - 1, Math.max(0, Math.round(toGrid(x))));
+  const iz = Math.min(N - 1, Math.max(0, Math.round(toGrid(z))));
+  return flows[iz * N + ix];
+}
 
-  for (let i = 0; i < positions.count; i += 1) {
-    const x = positions.getX(i)
-    const z = positions.getZ(i)
-    const y = terrainHeight(x, z)
-    positions.setY(i, y)
+const _n = new THREE.Vector3();
+export function terrainNormal(x: number, z: number, out = _n) {
+  const e = CELL;
+  return out
+    .set(
+      terrainHeight(x - e, z) - terrainHeight(x + e, z),
+      2 * e,
+      terrainHeight(x, z - e) - terrainHeight(x, z + e),
+    )
+    .normalize();
+}
 
-    const variation = fbm(x * 0.14 + 40, z * 0.14 + 12, 2)
-    if (y < WATER_LEVEL + 0.4) {
-      color.copy(shallow).lerp(moss, smoothstep(WATER_LEVEL - 1.5, WATER_LEVEL + 0.4, y))
-    } else if (y < 2.2) {
-      color.copy(moss).lerp(grass, smoothstep(WATER_LEVEL, 2.2, y))
-    } else if (y < 7.5) {
-      color.copy(grass).lerp(stone, smoothstep(2.2, 7.5, y))
-    } else {
-      color.copy(stone).lerp(high, smoothstep(7.5, 15, y))
+// ---------------------------------------------------------------- placement
+export type Placement = {
+  x: number;
+  y: number;
+  z: number;
+  rot: number;
+  scale: number;
+  kind: number;
+};
+export type Site = {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+};
+
+export const scatter = {
+  trees: [] as Placement[], // kind: 0-2 broadleaf, 3-4 pine
+  rocks: [] as Placement[], // kind: 0-2 boulder, 3 cliff
+};
+export const sites: Site[] = [];
+export const CENTER: Site = {
+  id: "center",
+  name: "星紗の祭壇",
+  x: 0,
+  y: 0,
+  z: 0,
+};
+
+const SITE_NAMES = [
+  "風鳴りの環",
+  "沈黙の門",
+  "灰燼の柱廊",
+  "潮騒の碑",
+  "紫苑の庭",
+  "暁の見張り台",
+];
+
+function forestDensity(x: number, z: number) {
+  const n =
+    Math.sin(x * 0.011 + Math.sin(z * 0.007) * 2) *
+    Math.cos(z * 0.013 - Math.sin(x * 0.005) * 1.6);
+  return smoothstep(-0.1, 0.55, n);
+}
+
+function buildScatter() {
+  scatter.trees.length = 0;
+  scatter.rocks.length = 0;
+  sites.length = 0;
+  const random = mulberry32(SEED);
+  const nrm = new THREE.Vector3();
+  CENTER.y = terrainHeight(0, 0);
+
+  // sites: ring of flat-ish spots around the centre
+  for (let k = 0; k < SITE_NAMES.length; k += 1) {
+    let best: Site | null = null;
+    let bestScore = -Infinity;
+    for (let t = 0; t < 60; t += 1) {
+      const a = (k / SITE_NAMES.length) * Math.PI * 2 + (random() - 0.5) * 0.7;
+      const r = 260 + random() * 420;
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+      const y = terrainHeight(x, z);
+      const flat = terrainNormal(x, z, nrm).y;
+      const score = flat * 3 - Math.abs(y - 30) * 0.01 - (y < 4 ? 10 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = { id: `site-${k}`, name: SITE_NAMES[k], x, y, z };
+      }
     }
-    color.multiplyScalar(0.88 + variation * 0.24)
-    colors[i * 3] = color.r
-    colors[i * 3 + 1] = color.g
-    colors[i * 3 + 2] = color.b
+    if (best) sites.push(best);
   }
+  const nearSite = (x: number, z: number, r: number) =>
+    Math.hypot(x, z) < 34 + r ||
+    sites.some((s) => Math.hypot(x - s.x, z - s.z) < 18 + r);
 
-  positions.needsUpdate = true
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-  geometry.computeVertexNormals()
-  return geometry
+  const step = 7;
+  for (let gz = -HALF_WORLD; gz < HALF_WORLD; gz += step) {
+    for (let gx = -HALF_WORLD; gx < HALF_WORLD; gx += step) {
+      const x = gx + random() * step;
+      const z = gz + random() * step;
+      const y = terrainHeight(x, z);
+      if (y < 2.5) continue;
+      const up = terrainNormal(x, z, nrm).y;
+      const roll = random();
+      if (up > 0.86 && y < 110 && !nearSite(x, z, 4)) {
+        const density = forestDensity(x, z) * (y > 60 ? 0.6 : 1) * 0.55;
+        if (roll < density) {
+          const pine = y > 45 || random() < 0.2;
+          scatter.trees.push({
+            x,
+            y: y - 0.2,
+            z,
+            rot: random() * 6.28,
+            scale: 0.8 + random() * 0.6,
+            kind: pine
+              ? 3 + Math.floor(random() * 2)
+              : Math.floor(random() * 3),
+          });
+          continue;
+        }
+      }
+      if (up < 0.72 && roll < 0.09 && !nearSite(x, z, 0)) {
+        scatter.rocks.push({
+          x,
+          y,
+          z,
+          rot: random() * 6.28,
+          scale: 1.6 + random() * 2.6,
+          kind: 3,
+        });
+      } else if (roll > 0.985 && !nearSite(x, z, 0)) {
+        scatter.rocks.push({
+          x,
+          y,
+          z,
+          rot: random() * 6.28,
+          scale: 0.5 + random() * 1.6,
+          kind: Math.floor(random() * 3),
+        });
+      }
+    }
+  }
 }
-
-type ScatterItem = {
-  position: [number, number, number]
-  rotation: number
-  scale: number
-  tint: number
-}
-
-function createScatter() {
-  const random = mulberry32(20261128)
-  const trees: ScatterItem[] = []
-  const rocks: ScatterItem[] = []
-  const grass: ScatterItem[] = []
-  const crystals: ScatterItem[] = []
-
-  const placeable = (x: number, z: number, minRadius: number) => {
-    const radius = Math.hypot(x, z)
-    return radius > minRadius && radius < HALF_WORLD - 8 && terrainHeight(x, z) > WATER_LEVEL + 0.7
-  }
-
-  for (let i = 0; i < 520 && trees.length < 130; i += 1) {
-    const x = (random() * 2 - 1) * (HALF_WORLD - 10)
-    const z = (random() * 2 - 1) * (HALF_WORLD - 10)
-    if (!placeable(x, z, 15) || terrainHeight(x, z) > 11) continue
-    trees.push({
-      position: [x, terrainHeight(x, z), z],
-      rotation: random() * Math.PI * 2,
-      scale: 0.75 + random() * 0.8,
-      tint: random(),
-    })
-  }
-
-  for (let i = 0; i < 420 && rocks.length < 95; i += 1) {
-    const x = (random() * 2 - 1) * (HALF_WORLD - 6)
-    const z = (random() * 2 - 1) * (HALF_WORLD - 6)
-    if (!placeable(x, z, 9)) continue
-    rocks.push({
-      position: [x, terrainHeight(x, z), z],
-      rotation: random() * Math.PI * 2,
-      scale: 0.45 + random() * 1.5,
-      tint: random(),
-    })
-  }
-
-  for (let i = 0; i < 900 && grass.length < 320; i += 1) {
-    const x = (random() * 2 - 1) * 62
-    const z = (random() * 2 - 1) * 62
-    if (!placeable(x, z, 6) || terrainHeight(x, z) > 8) continue
-    grass.push({
-      position: [x, terrainHeight(x, z), z],
-      rotation: random() * Math.PI * 2,
-      scale: 0.5 + random() * 0.9,
-      tint: random(),
-    })
-  }
-
-  for (let i = 0; i < 260 && crystals.length < 26; i += 1) {
-    const angle = random() * Math.PI * 2
-    const distance = 17 + random() * 48
-    const x = Math.cos(angle) * distance
-    const z = Math.sin(angle) * distance
-    if (!placeable(x, z, 16)) continue
-    crystals.push({
-      position: [x, terrainHeight(x, z) + 0.9, z],
-      rotation: random() * Math.PI * 2,
-      scale: 0.7 + random() * 1.1,
-      tint: random(),
-    })
-  }
-
-  return { trees, rocks, grass, crystals }
-}
-
-export const scatter = createScatter()
 
 export function spawnPoint() {
-  return [0, terrainHeight(0, 14) + 2.2, 14] as [number, number, number]
-}
-
-export function enemyPoint(index: number) {
-  const locations: [number, number][] = [
-    [-13, -6],
-    [16, -9],
-    [-24, 18],
-    [26, 22],
-  ]
-  const [x, z] = locations[index % locations.length]
-  return [x, terrainHeight(x, z) + 2.4, z] as [number, number, number]
+  const x = -511;
+  const z = 461;
+  return [x, terrainHeight(x, z) + 15, z] as [number, number, number];
 }
